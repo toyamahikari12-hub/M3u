@@ -1397,9 +1397,24 @@
       <span class="summary-name" style="${isHidden?'opacity:.5; text-decoration:line-through;':''}">${escapeHtml(ch.name || '(tanpa nama)')}</span>
       <span class="badge">${escapeHtml(ch.cat || '-')}</span>
       ${ch.drmType ? '<span class="badge cyan">DRM</span>' : ''}
+      ${Array.isArray(ch.episodes) && ch.episodes.length > 0 ? `<span class="badge">${ch.episodes.length} Episode</span>` : ''}
       ${isHidden ? '<span class="badge muted">disembunyikan</span>' : ''}
     `;
     det.appendChild(summary);
+
+    // Dipakai ep-add/ep-del supaya badge "N Episode" di ringkasan ikut
+    // terbarui TANPA me-render ulang seluruh daftar channel (yang akan
+    // menutup kartu ini lagi di tengah proses menambah beberapa episode
+    // sekaligus).
+    function refreshSummaryOnly(){
+      summary.innerHTML = `
+        <span class="summary-name" style="${isHidden?'opacity:.5; text-decoration:line-through;':''}">${escapeHtml(ch.name || '(tanpa nama)')}</span>
+        <span class="badge">${escapeHtml(ch.cat || '-')}</span>
+        ${ch.drmType ? '<span class="badge cyan">DRM</span>' : ''}
+        ${Array.isArray(ch.episodes) && ch.episodes.length > 0 ? `<span class="badge">${ch.episodes.length} Episode</span>` : ''}
+        ${isHidden ? '<span class="badge muted">disembunyikan</span>' : ''}
+      `;
+    }
 
     const body = document.createElement('div');
     body.className = 'channel-body';
@@ -1424,7 +1439,7 @@
     // Urutan field ikut urutan ASLI di objeknya (sama seperti urutan di
     // JSON mentah) -- tidak diacak/diprioritaskan ulang, supaya gampang
     // dicocokkan dengan channel lain yang sudah terbukti jalan.
-    const keysInOrder = Object.keys(ch).filter(k=>k!=='__idx' && k!=='hidden');
+    const keysInOrder = Object.keys(ch).filter(k=>k!=='__idx' && k!=='hidden' && k!=='episodes');
 
     keysInOrder.forEach(key=>{
       const label = document.createElement('div');
@@ -1450,6 +1465,68 @@
     });
 
     body.appendChild(grid);
+
+    // ===== Daftar Episode (opsional) =====
+    // Kalau diisi (lebih dari 0 episode), channel ini di aplikasi akan
+    // menampilkan popup pilihan "Putar Semua" / "Pilih Episode" saat
+    // diklik, bukan langsung memutar field "url" biasa di atas. Field
+    // "url" tetap dibiarkan apa adanya (diabaikan aplikasi kalau daftar
+    // episode ini terisi), supaya gampang dibalik ke mode channel biasa
+    // dengan menghapus semua episode di sini.
+    const epWrap = document.createElement('div');
+    epWrap.style.cssText = 'margin:14px 0; padding:10px; border:1px solid var(--line); border-radius:8px;';
+    epWrap.innerHTML = `
+      <div style="font-weight:600; margin-bottom:4px;">Daftar Episode (opsional)</div>
+      <p class="hint" style="margin-top:0;">
+        Isi kalau channel ini sebenarnya kumpulan beberapa link (mis. 12 episode anime). Kalau diisi, field
+        "url"/"stream_url" di atas diabaikan -- aplikasi akan menawarkan "Putar Semua" (berurutan, tanpa putus)
+        atau "Pilih Episode" (putar satu saja) saat channel ini diklik. Kosongkan semua episode untuk kembali
+        ke channel biasa satu URL.
+      </p>
+      <div class="ep-rows"></div>
+      <button class="btn-ghost btn-sm ep-add" type="button">+ Tambah episode</button>
+    `;
+    const epRowsWrap = epWrap.querySelector('.ep-rows');
+
+    function renderEpisodeRows(){
+      epRowsWrap.innerHTML = '';
+      const episodes = Array.isArray(ch.episodes) ? ch.episodes : [];
+      episodes.forEach((ep, epIdx)=>{
+        const row = document.createElement('div');
+        row.style.cssText = 'display:flex; gap:6px; margin-bottom:6px; align-items:center;';
+        row.innerHTML = `
+          <span class="badge muted" style="min-width:28px; text-align:center;">${epIdx+1}</span>
+          <input type="text" class="ep-name" placeholder="Nama episode, mis. Episode 1" value="${escapeAttr(ep.name||'')}" style="flex:1;">
+          <input type="text" class="ep-url" placeholder="URL episode" value="${escapeAttr(ep.url||'')}" style="flex:2;">
+          <button class="btn-ghost btn-sm ep-del" type="button" style="color:#ff6b6b; border-color:#ff6b6b;">Hapus</button>
+        `;
+        row.querySelector('.ep-name').addEventListener('change', e=>{ ep.name = e.target.value; });
+        row.querySelector('.ep-url').addEventListener('change', e=>{ ep.url = e.target.value; });
+        row.querySelector('.ep-del').addEventListener('click', ()=>{
+          episodes.splice(epIdx, 1);
+          if (episodes.length === 0) delete state.data.channels[originalIdx].episodes;
+          renderEpisodeRows();
+          refreshSummaryOnly();
+        });
+        epRowsWrap.appendChild(row);
+      });
+      if (episodes.length === 0){
+        const e = document.createElement('div');
+        e.className = 'empty';
+        e.textContent = 'Belum ada episode. Channel ini masih memakai field "url" biasa di atas.';
+        epRowsWrap.appendChild(e);
+      }
+    }
+    epWrap.querySelector('.ep-add').addEventListener('click', ()=>{
+      if (!Array.isArray(state.data.channels[originalIdx].episodes)){
+        state.data.channels[originalIdx].episodes = [];
+      }
+      state.data.channels[originalIdx].episodes.push({ name: `Episode ${state.data.channels[originalIdx].episodes.length+1}`, url: '' });
+      renderEpisodeRows();
+      refreshSummaryOnly();
+    });
+    renderEpisodeRows();
+    body.appendChild(epWrap);
 
     const addFieldRow = document.createElement('div');
     addFieldRow.style.cssText = 'display:flex; gap:8px; margin-bottom:12px;';
