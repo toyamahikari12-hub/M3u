@@ -1498,10 +1498,15 @@
           <span class="badge muted" style="min-width:28px; text-align:center;">${epIdx+1}</span>
           <input type="text" class="ep-name" placeholder="Nama episode, mis. Episode 1" value="${escapeAttr(ep.name||'')}" style="flex:1;">
           <input type="text" class="ep-url" placeholder="URL episode" value="${escapeAttr(ep.url||'')}" style="flex:2;">
+          <input type="text" class="ep-type" placeholder="Tipe (opsional)" value="${escapeAttr(ep.type||'')}" style="max-width:90px;" title="Isi cuma kalau link ini redirect/link pendek yang tidak kelihatan ekstensinya (hls/dash/mp4). Kosongkan untuk link biasa.">
           <button class="btn-ghost btn-sm ep-del" type="button" style="color:#ff6b6b; border-color:#ff6b6b;">Hapus</button>
         `;
         row.querySelector('.ep-name').addEventListener('change', e=>{ ep.name = e.target.value; });
         row.querySelector('.ep-url').addEventListener('change', e=>{ ep.url = e.target.value; });
+        row.querySelector('.ep-type').addEventListener('change', e=>{
+          if (e.target.value.trim()) ep.type = e.target.value.trim();
+          else delete ep.type;
+        });
         row.querySelector('.ep-del').addEventListener('click', ()=>{
           episodes.splice(epIdx, 1);
           if (episodes.length === 0) delete state.data.channels[originalIdx].episodes;
