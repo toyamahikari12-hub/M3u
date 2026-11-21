@@ -1397,7 +1397,9 @@
       <span class="summary-name" style="${isHidden?'opacity:.5; text-decoration:line-through;':''}">${escapeHtml(ch.name || '(tanpa nama)')}</span>
       <span class="badge">${escapeHtml(ch.cat || '-')}</span>
       ${ch.drmType ? '<span class="badge cyan">DRM</span>' : ''}
-      ${Array.isArray(ch.episodes) && ch.episodes.length > 0 ? `<span class="badge">${ch.episodes.length} Episode</span>` : ''}
+      ${Array.isArray(ch.seasons) && ch.seasons.length > 0
+        ? `<span class="badge">${ch.seasons.length} Season</span>`
+        : (Array.isArray(ch.episodes) && ch.episodes.length > 0 ? `<span class="badge">${ch.episodes.length} Episode</span>` : '')}
       ${isHidden ? '<span class="badge muted">disembunyikan</span>' : ''}
     `;
     det.appendChild(summary);
@@ -1411,7 +1413,9 @@
         <span class="summary-name" style="${isHidden?'opacity:.5; text-decoration:line-through;':''}">${escapeHtml(ch.name || '(tanpa nama)')}</span>
         <span class="badge">${escapeHtml(ch.cat || '-')}</span>
         ${ch.drmType ? '<span class="badge cyan">DRM</span>' : ''}
-        ${Array.isArray(ch.episodes) && ch.episodes.length > 0 ? `<span class="badge">${ch.episodes.length} Episode</span>` : ''}
+        ${Array.isArray(ch.seasons) && ch.seasons.length > 0
+          ? `<span class="badge">${ch.seasons.length} Season</span>`
+          : (Array.isArray(ch.episodes) && ch.episodes.length > 0 ? `<span class="badge">${ch.episodes.length} Episode</span>` : '')}
         ${isHidden ? '<span class="badge muted">disembunyikan</span>' : ''}
       `;
     }
@@ -1439,7 +1443,7 @@
     // Urutan field ikut urutan ASLI di objeknya (sama seperti urutan di
     // JSON mentah) -- tidak diacak/diprioritaskan ulang, supaya gampang
     // dicocokkan dengan channel lain yang sudah terbukti jalan.
-    const keysInOrder = Object.keys(ch).filter(k=>k!=='__idx' && k!=='hidden' && k!=='episodes');
+    const keysInOrder = Object.keys(ch).filter(k=>k!=='__idx' && k!=='hidden' && k!=='episodes' && k!=='seasons');
 
     keysInOrder.forEach(key=>{
       const label = document.createElement('div');
@@ -1465,6 +1469,108 @@
     });
 
     body.appendChild(grid);
+
+    // ===== Daftar Season (opsional, untuk anime Season 1/2/Movie dst) =====
+    // Kalau diisi (minimal 1 season), INI yang dipakai aplikasi untuk popup
+    // -- bukan "Daftar Episode" biasa di bawah. Popup-nya menampilkan daftar
+    // season di kiri dan episode season yang dipilih di kanan.
+    const seasonWrap = document.createElement('div');
+    seasonWrap.style.cssText = 'margin:14px 0; padding:10px; border:1px solid var(--line); border-radius:8px;';
+    seasonWrap.innerHTML = `
+      <div style="font-weight:600; margin-bottom:4px;">Daftar Season (opsional, untuk Season 1 / Season 2 / Movie dst)</div>
+      <p class="hint" style="margin-top:0;">
+        Isi kalau channel ini punya BEBERAPA koleksi episode (Season 1, Season 2, Movie). Kalau diisi, popup di
+        aplikasi menampilkan daftar season di kiri dan episode season yang dipilih di kanan -- bagian
+        "Daftar Episode" biasa di bawah ini JADI DIABAIKAN selama ada minimal 1 season di sini. Kalau channel ini
+        cuma punya satu koleksi, cukup pakai "Daftar Episode" biasa saja, TIDAK perlu diisi di sini.
+      </p>
+      <div class="season-rows"></div>
+      <button class="btn-ghost btn-sm season-add" type="button">+ Tambah Season</button>
+    `;
+    const seasonRowsWrap = seasonWrap.querySelector('.season-rows');
+
+    function renderSeasonRows(){
+      seasonRowsWrap.innerHTML = '';
+      const seasonsArr = Array.isArray(ch.seasons) ? ch.seasons : [];
+      seasonsArr.forEach((season, sIdx)=>{
+        if (!Array.isArray(season.episodes)) season.episodes = [];
+        const block = document.createElement('div');
+        block.style.cssText = 'margin:10px 0; padding:8px; border:1px solid var(--line); border-radius:6px; background:rgba(255,255,255,0.02);';
+        block.innerHTML = `
+          <div style="display:flex; gap:6px; align-items:center; margin-bottom:6px;">
+            <input type="text" class="season-name" placeholder="Nama season, mis. Season 1" value="${escapeAttr(season.name||'')}" style="flex:1; font-weight:600;">
+            <button class="btn-ghost btn-sm season-del" type="button" style="color:#ff6b6b; border-color:#ff6b6b;">Hapus Season</button>
+          </div>
+          <div class="season-ep-rows"></div>
+          <button class="btn-ghost btn-sm season-ep-add" type="button">+ Tambah episode</button>
+        `;
+        const epRowsEl = block.querySelector('.season-ep-rows');
+
+        function renderSeasonEpRows(){
+          epRowsEl.innerHTML = '';
+          season.episodes.forEach((ep, epIdx)=>{
+            const row = document.createElement('div');
+            row.style.cssText = 'display:flex; gap:6px; margin-bottom:6px; align-items:center;';
+            row.innerHTML = `
+              <span class="badge muted" style="min-width:26px; text-align:center;">${epIdx+1}</span>
+              <input type="text" class="ep-name" placeholder="Nama episode" value="${escapeAttr(ep.name||'')}" style="flex:1;">
+              <input type="text" class="ep-url" placeholder="URL episode" value="${escapeAttr(ep.url||'')}" style="flex:2;">
+              <input type="text" class="ep-type" placeholder="Tipe (opsional)" value="${escapeAttr(ep.type||'')}" style="max-width:80px;">
+              <button class="btn-ghost btn-sm ep-del" type="button" style="color:#ff6b6b; border-color:#ff6b6b;">Hapus</button>
+            `;
+            row.querySelector('.ep-name').addEventListener('change', e=>{ ep.name = e.target.value; });
+            row.querySelector('.ep-url').addEventListener('change', e=>{ ep.url = e.target.value; });
+            row.querySelector('.ep-type').addEventListener('change', e=>{
+              if (e.target.value.trim()) ep.type = e.target.value.trim(); else delete ep.type;
+            });
+            row.querySelector('.ep-del').addEventListener('click', ()=>{
+              season.episodes.splice(epIdx, 1);
+              renderSeasonEpRows();
+              refreshSummaryOnly();
+            });
+            epRowsEl.appendChild(row);
+          });
+          if (season.episodes.length === 0){
+            const e = document.createElement('div');
+            e.className = 'empty';
+            e.textContent = 'Belum ada episode di season ini.';
+            epRowsEl.appendChild(e);
+          }
+        }
+        block.querySelector('.season-name').addEventListener('change', e=>{ season.name = e.target.value; });
+        block.querySelector('.season-del').addEventListener('click', ()=>{
+          if (!confirm(`Hapus season "${season.name||'ini'}" beserta semua episodenya?`)) return;
+          seasonsArr.splice(sIdx, 1);
+          if (seasonsArr.length === 0) delete state.data.channels[originalIdx].seasons;
+          renderSeasonRows();
+          refreshSummaryOnly();
+        });
+        block.querySelector('.season-ep-add').addEventListener('click', ()=>{
+          season.episodes.push({ name: `Episode ${season.episodes.length+1}`, url: '' });
+          renderSeasonEpRows();
+          refreshSummaryOnly();
+        });
+        renderSeasonEpRows();
+        seasonRowsWrap.appendChild(block);
+      });
+      if (seasonsArr.length === 0){
+        const e = document.createElement('div');
+        e.className = 'empty';
+        e.textContent = 'Belum ada season. Channel ini masih memakai "Daftar Episode" biasa di bawah (kalau diisi).';
+        seasonRowsWrap.appendChild(e);
+      }
+    }
+    seasonWrap.querySelector('.season-add').addEventListener('click', ()=>{
+      if (!Array.isArray(state.data.channels[originalIdx].seasons)){
+        state.data.channels[originalIdx].seasons = [];
+      }
+      const arr = state.data.channels[originalIdx].seasons;
+      arr.push({ name: `Season ${arr.length+1}`, episodes: [] });
+      renderSeasonRows();
+      refreshSummaryOnly();
+    });
+    renderSeasonRows();
+    body.appendChild(seasonWrap);
 
     // ===== Daftar Episode (opsional) =====
     // Kalau diisi (lebih dari 0 episode), channel ini di aplikasi akan
