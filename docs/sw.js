@@ -3,7 +3,7 @@
 // Sengaja TIDAK meng-cache apa pun dari api.github.com -- data channels.json
 // dan features.json harus selalu diambil fresh, tidak boleh basi.
 
-const SHELL_CACHE = 'panel-channels-shell-v1';
+const SHELL_CACHE = 'panel-channels-shell-v2';
 const SHELL_FILES = [
   './index.html',
   './manifest.json',

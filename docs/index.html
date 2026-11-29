@@ -173,13 +173,26 @@
 
   <!-- CONNECT -->
   <section class="card" id="connectCard">
-    <h2>Hubungkan ke repo GitHub</h2>
+    <h2>Hubungkan ke server channel</h2>
     <p class="hint">
-      Token tidak disimpan di mana pun — hanya ada di memori browser selama tab ini terbuka. Tutup tab = token hilang.
-      Butuh token dengan izin <strong>Contents: Read and write</strong> untuk repo ini (buat di
-      GitHub → Settings → Developer settings → Fine-grained tokens).
+      Kunci tidak disimpan di mana pun kecuali kamu centang "Ingat" — secara bawaan hanya ada di memori browser selama tab ini terbuka.
+      <strong>Cloudflare:</strong> isi URL Worker dan ADMIN_KEY (secret yang kamu buat saat deploy Worker).
+      <strong>GitHub:</strong> butuh token dengan izin <em>Contents: Read and write</em>.
     </p>
-    <div class="grid-3">
+    <div class="grid-2">
+      <div class="field">
+        <label>Server</label>
+        <select id="cfgBackend">
+          <option value="cloudflare">Cloudflare Worker</option>
+          <option value="github">GitHub</option>
+        </select>
+      </div>
+      <div class="field" id="rowWorker">
+        <label>URL Worker</label>
+        <input type="text" id="cfgWorkerUrl" placeholder="https://starvision-config.xxxx.workers.dev">
+      </div>
+    </div>
+    <div class="grid-3" id="rowGh" style="display:none;">
       <div class="field">
         <label>Pemilik repo (owner)</label>
         <input type="text" id="cfgOwner" placeholder="contoh: toyamahikari12-hub">
@@ -204,14 +217,14 @@
       </div>
     </div>
     <div class="field">
-      <label>Personal Access Token (GitHub)</label>
-      <input type="password" id="cfgToken" placeholder="ghp_xxxxxxxxxxxx">
+      <label id="lblToken">ADMIN_KEY (Cloudflare)</label>
+      <input type="password" id="cfgToken" placeholder="kunci admin / ghp_xxxx">
     </div>
     <label style="display:flex; align-items:center; gap:8px; font-size:12.5px; color:var(--muted); margin-bottom:14px;">
-      <input type="checkbox" id="cfgRemember" style="width:auto;"> Ingat Owner/Repo/Branch/Path di perangkat ini (tidak termasuk token)
+      <input type="checkbox" id="cfgRemember" style="width:auto;"> Ingat server/Path di perangkat ini (tidak termasuk kunci)
     </label>
     <label style="display:flex; align-items:center; gap:8px; font-size:12.5px; color:var(--amber); margin-bottom:14px;">
-      <input type="checkbox" id="cfgRememberToken" style="width:auto;"> Ingat token juga di perangkat ini <span style="color:var(--muted);">(cuma aktifkan kalau HP ini cuma dipakai kamu sendiri)</span>
+      <input type="checkbox" id="cfgRememberToken" style="width:auto;"> Ingat kunci juga di perangkat ini <span style="color:var(--muted);">(cuma aktifkan kalau HP ini cuma dipakai kamu sendiri)</span>
     </label>
     <div style="display:flex; gap:10px; margin-top:6px;">
       <button class="btn-primary" id="btnLoad">Muat data</button>
@@ -413,7 +426,7 @@
 
 </main>
 
-<footer>Dibuat untuk pengelolaan channels.json · Tidak ada data yang dikirim ke server lain selain GitHub API</footer>
+<footer>Dibuat untuk pengelolaan channels.json · Tidak ada data yang dikirim ke server lain selain server yang kamu pilih di atas</footer>
 
 <div class="toast-wrap" id="toastWrap"></div>
 
@@ -424,6 +437,7 @@
   const LS_KEY = 'starvision_panel_cfg_v1';
 
   let state = {
+    backend:'cloudflare', workerUrl:'',
     owner:'', repo:'', branch:'main', path:'', featuresPath:'', token:'',
     sha:null,
     data:null,        // parsed channels.json
@@ -440,6 +454,7 @@
   const STRINGS_XML_PATH = 'app/src/main/res/values/strings.xml';
 
   async function tryLoadStringsXmlDefaults(){
+    if (state.backend !== 'github') { state.stringsXmlDefaults = null; return; }
     try {
       const url = `https://api.github.com/repos/${state.owner}/${state.repo}/contents/${encodeURI(STRINGS_XML_PATH)}?ref=${encodeURIComponent(state.branch)}`;
       const res = await fetch(url, { headers: ghHeaders() });
@@ -462,6 +477,9 @@
       const raw = localStorage.getItem(LS_KEY);
       if (!raw) return;
       const cfg = JSON.parse(raw);
+      $('cfgBackend').value = cfg.backend || 'cloudflare';
+      $('cfgWorkerUrl').value = cfg.workerUrl || '';
+      applyBackendUi();
       $('cfgOwner').value = cfg.owner || '';
       $('cfgRepo').value = cfg.repo || '';
       $('cfgBranch').value = cfg.branch || 'main';
@@ -481,6 +499,7 @@
       return;
     }
     const cfg = {
+      backend: state.backend, workerUrl: state.workerUrl,
       owner: state.owner, repo: state.repo, branch: state.branch,
       path: state.path, featuresPath: state.featuresPath
     };
@@ -513,6 +532,18 @@
       'Accept': 'application/vnd.github+json',
       'X-GitHub-Api-Version': '2022-11-28'
     };
+  }
+  function isCf(){ return state.backend === 'cloudflare'; }
+  function targetLabel(){ return isCf() ? state.workerUrl.replace(/^https?:\/\//,'') : `${state.owner}/${state.repo}`; }
+  function applyBackendUi(){
+    const cf = $('cfgBackend').value === 'cloudflare';
+    $('rowWorker').style.display = cf ? '' : 'none';
+    $('rowGh').style.display = cf ? 'none' : '';
+    $('lblToken').textContent = cf ? 'ADMIN_KEY (Cloudflare)' : 'Personal Access Token (GitHub)';
+    if (cf){
+      if (!$('cfgPath').value.trim()) $('cfgPath').value = 'channels.json';
+      if (!$('cfgFeaturesPath').value.trim()) $('cfgFeaturesPath').value = 'config/features.json';
+    }
   }
   function apiUrl(){
     return `https://api.github.com/repos/${state.owner}/${state.repo}/contents/${encodeURI(state.path)}`;
@@ -548,6 +579,16 @@
 
   // ---------- LOAD ----------
   async function fetchJsonFile(path){
+    if (isCf()){
+      const res = await fetch(`${state.workerUrl}/${encodeURI(path)}?_=${Date.now()}`, {
+        headers: { 'Authorization': 'Bearer ' + state.token }, cache: 'no-store'
+      });
+      if (!res.ok){
+        const body = await res.text();
+        throw new Error(`${res.status} ${res.statusText} — ${body.slice(0,200)}`);
+      }
+      return { sha: null, data: await res.json() };
+    }
     const url = `https://api.github.com/repos/${state.owner}/${state.repo}/contents/${encodeURI(path)}?ref=${encodeURIComponent(state.branch)}`;
     const res = await fetch(url, { headers: ghHeaders() });
     if (!res.ok){
@@ -559,7 +600,12 @@
     return { sha: json.sha, data: JSON.parse(content) };
   }
 
+  $('cfgBackend').addEventListener('change', applyBackendUi);
+  applyBackendUi();
+
   $('btnLoad').addEventListener('click', async ()=>{
+    state.backend = $('cfgBackend').value;
+    state.workerUrl = $('cfgWorkerUrl').value.trim().replace(/\/+$/,'');
     state.owner = $('cfgOwner').value.trim();
     state.repo = $('cfgRepo').value.trim();
     state.branch = $('cfgBranch').value.trim() || 'main';
@@ -567,7 +613,12 @@
     state.featuresPath = $('cfgFeaturesPath').value.trim().replace(/^\/+/,'');
     state.token = $('cfgToken').value.trim();
 
-    if (!state.owner || !state.repo || !state.path || !state.token){
+    if (isCf()){
+      if (!/^https:\/\//.test(state.workerUrl) || !state.path || !state.token){
+        toast('Lengkapi URL Worker (https://...), Path channels.json, dan ADMIN_KEY dulu.', 'err');
+        return;
+      }
+    } else if (!state.owner || !state.repo || !state.path || !state.token){
       toast('Lengkapi Owner, Repo, Path channels.json, dan Token dulu.', 'err');
       return;
     }
@@ -603,8 +654,8 @@
 
       persistConfigIfAsked();
 
-      $('saveTargetLabel').textContent = `${state.owner}/${state.repo} @ ${state.branch}`;
-      setStatus(`Terhubung · ${state.owner}/${state.repo}`, 'live');
+      $('saveTargetLabel').textContent = isCf() ? targetLabel() : `${state.owner}/${state.repo} @ ${state.branch}`;
+      setStatus(`Terhubung · ${targetLabel()}`, 'live');
       $('workspace').style.display = 'block';
       $('btnForget').style.display = 'inline-block';
       toast('Data berhasil dimuat.', 'ok');
@@ -621,7 +672,7 @@
 
   $('btnForget').addEventListener('click', ()=>{
     localStorage.removeItem(LS_KEY);
-    state = { owner:'', repo:'', branch:'main', path:'', featuresPath:'', token:'', sha:null, data:null, featuresSha:null, features:null };
+    state = { backend:'cloudflare', workerUrl:'', owner:'', repo:'', branch:'main', path:'', featuresPath:'', token:'', sha:null, data:null, featuresSha:null, features:null };
     $('cfgToken').value = '';
     $('cfgRemember').checked = false;
     $('cfgRememberToken').checked = false;
@@ -633,6 +684,18 @@
 
   // ---------- SAVE ----------
   async function putFile(path, content, sha, message){
+    if (isCf()){
+      const res = await fetch(`${state.workerUrl}/${encodeURI(path)}`, {
+        method: 'PUT',
+        headers: { 'Authorization': 'Bearer ' + state.token, 'Content-Type': 'application/json' },
+        body: JSON.stringify(content, null, 2)
+      });
+      if (!res.ok){
+        const b = await res.text();
+        throw new Error(`${res.status} ${res.statusText} — ${b.slice(0,200)}`);
+      }
+      return { content: { sha: null } };
+    }
     const url = `https://api.github.com/repos/${state.owner}/${state.repo}/contents/${encodeURI(path)}`;
     const body = {
       message: message,
@@ -690,7 +753,7 @@
     }
 
     const anyFail = results.some(r=>r.startsWith('✕'));
-    setStatus(anyFail ? 'Sebagian gagal' : `Tersimpan · ${state.owner}/${state.repo}`, anyFail ? 'bad' : 'live');
+    setStatus(anyFail ? 'Sebagian gagal' : `Tersimpan · ${targetLabel()}`, anyFail ? 'bad' : 'live');
     toast(results.join('\n'), anyFail ? 'err' : 'ok');
     if (!anyFail) $('commitMsg').value = '';
     $('btnSave').disabled = false;
@@ -1397,28 +1460,9 @@
       <span class="summary-name" style="${isHidden?'opacity:.5; text-decoration:line-through;':''}">${escapeHtml(ch.name || '(tanpa nama)')}</span>
       <span class="badge">${escapeHtml(ch.cat || '-')}</span>
       ${ch.drmType ? '<span class="badge cyan">DRM</span>' : ''}
-      ${Array.isArray(ch.seasons) && ch.seasons.length > 0
-        ? `<span class="badge">${ch.seasons.length} Season</span>`
-        : (Array.isArray(ch.episodes) && ch.episodes.length > 0 ? `<span class="badge">${ch.episodes.length} Episode</span>` : '')}
       ${isHidden ? '<span class="badge muted">disembunyikan</span>' : ''}
     `;
     det.appendChild(summary);
-
-    // Dipakai ep-add/ep-del supaya badge "N Episode" di ringkasan ikut
-    // terbarui TANPA me-render ulang seluruh daftar channel (yang akan
-    // menutup kartu ini lagi di tengah proses menambah beberapa episode
-    // sekaligus).
-    function refreshSummaryOnly(){
-      summary.innerHTML = `
-        <span class="summary-name" style="${isHidden?'opacity:.5; text-decoration:line-through;':''}">${escapeHtml(ch.name || '(tanpa nama)')}</span>
-        <span class="badge">${escapeHtml(ch.cat || '-')}</span>
-        ${ch.drmType ? '<span class="badge cyan">DRM</span>' : ''}
-        ${Array.isArray(ch.seasons) && ch.seasons.length > 0
-          ? `<span class="badge">${ch.seasons.length} Season</span>`
-          : (Array.isArray(ch.episodes) && ch.episodes.length > 0 ? `<span class="badge">${ch.episodes.length} Episode</span>` : '')}
-        ${isHidden ? '<span class="badge muted">disembunyikan</span>' : ''}
-      `;
-    }
 
     const body = document.createElement('div');
     body.className = 'channel-body';
@@ -1443,7 +1487,7 @@
     // Urutan field ikut urutan ASLI di objeknya (sama seperti urutan di
     // JSON mentah) -- tidak diacak/diprioritaskan ulang, supaya gampang
     // dicocokkan dengan channel lain yang sudah terbukti jalan.
-    const keysInOrder = Object.keys(ch).filter(k=>k!=='__idx' && k!=='hidden' && k!=='episodes' && k!=='seasons');
+    const keysInOrder = Object.keys(ch).filter(k=>k!=='__idx' && k!=='hidden');
 
     keysInOrder.forEach(key=>{
       const label = document.createElement('div');
@@ -1469,175 +1513,6 @@
     });
 
     body.appendChild(grid);
-
-    // ===== Daftar Season (opsional, untuk anime Season 1/2/Movie dst) =====
-    // Kalau diisi (minimal 1 season), INI yang dipakai aplikasi untuk popup
-    // -- bukan "Daftar Episode" biasa di bawah. Popup-nya menampilkan daftar
-    // season di kiri dan episode season yang dipilih di kanan.
-    const seasonWrap = document.createElement('div');
-    seasonWrap.style.cssText = 'margin:14px 0; padding:10px; border:1px solid var(--line); border-radius:8px;';
-    seasonWrap.innerHTML = `
-      <div style="font-weight:600; margin-bottom:4px;">Daftar Season (opsional, untuk Season 1 / Season 2 / Movie dst)</div>
-      <p class="hint" style="margin-top:0;">
-        Isi kalau channel ini punya BEBERAPA koleksi episode (Season 1, Season 2, Movie). Kalau diisi, popup di
-        aplikasi menampilkan daftar season di kiri dan episode season yang dipilih di kanan -- bagian
-        "Daftar Episode" biasa di bawah ini JADI DIABAIKAN selama ada minimal 1 season di sini. Kalau channel ini
-        cuma punya satu koleksi, cukup pakai "Daftar Episode" biasa saja, TIDAK perlu diisi di sini.
-      </p>
-      <div class="season-rows"></div>
-      <button class="btn-ghost btn-sm season-add" type="button">+ Tambah Season</button>
-    `;
-    const seasonRowsWrap = seasonWrap.querySelector('.season-rows');
-
-    function renderSeasonRows(){
-      seasonRowsWrap.innerHTML = '';
-      const seasonsArr = Array.isArray(ch.seasons) ? ch.seasons : [];
-      seasonsArr.forEach((season, sIdx)=>{
-        if (!Array.isArray(season.episodes)) season.episodes = [];
-        const block = document.createElement('div');
-        block.style.cssText = 'margin:10px 0; padding:8px; border:1px solid var(--line); border-radius:6px; background:rgba(255,255,255,0.02);';
-        block.innerHTML = `
-          <div style="display:flex; gap:6px; align-items:center; margin-bottom:6px;">
-            <input type="text" class="season-name" placeholder="Nama season, mis. Season 1" value="${escapeAttr(season.name||'')}" style="flex:1; font-weight:600;">
-            <button class="btn-ghost btn-sm season-del" type="button" style="color:#ff6b6b; border-color:#ff6b6b;">Hapus Season</button>
-          </div>
-          <div class="season-ep-rows"></div>
-          <button class="btn-ghost btn-sm season-ep-add" type="button">+ Tambah episode</button>
-        `;
-        const epRowsEl = block.querySelector('.season-ep-rows');
-
-        function renderSeasonEpRows(){
-          epRowsEl.innerHTML = '';
-          season.episodes.forEach((ep, epIdx)=>{
-            const row = document.createElement('div');
-            row.style.cssText = 'display:flex; gap:6px; margin-bottom:6px; align-items:center;';
-            row.innerHTML = `
-              <span class="badge muted" style="min-width:26px; text-align:center;">${epIdx+1}</span>
-              <input type="text" class="ep-name" placeholder="Nama episode" value="${escapeAttr(ep.name||'')}" style="flex:1;">
-              <input type="text" class="ep-url" placeholder="URL episode" value="${escapeAttr(ep.url||'')}" style="flex:2;">
-              <input type="text" class="ep-type" placeholder="Tipe (opsional)" value="${escapeAttr(ep.type||'')}" style="max-width:80px;">
-              <button class="btn-ghost btn-sm ep-del" type="button" style="color:#ff6b6b; border-color:#ff6b6b;">Hapus</button>
-            `;
-            row.querySelector('.ep-name').addEventListener('change', e=>{ ep.name = e.target.value; });
-            row.querySelector('.ep-url').addEventListener('change', e=>{ ep.url = e.target.value; });
-            row.querySelector('.ep-type').addEventListener('change', e=>{
-              if (e.target.value.trim()) ep.type = e.target.value.trim(); else delete ep.type;
-            });
-            row.querySelector('.ep-del').addEventListener('click', ()=>{
-              season.episodes.splice(epIdx, 1);
-              renderSeasonEpRows();
-              refreshSummaryOnly();
-            });
-            epRowsEl.appendChild(row);
-          });
-          if (season.episodes.length === 0){
-            const e = document.createElement('div');
-            e.className = 'empty';
-            e.textContent = 'Belum ada episode di season ini.';
-            epRowsEl.appendChild(e);
-          }
-        }
-        block.querySelector('.season-name').addEventListener('change', e=>{ season.name = e.target.value; });
-        block.querySelector('.season-del').addEventListener('click', ()=>{
-          if (!confirm(`Hapus season "${season.name||'ini'}" beserta semua episodenya?`)) return;
-          seasonsArr.splice(sIdx, 1);
-          if (seasonsArr.length === 0) delete state.data.channels[originalIdx].seasons;
-          renderSeasonRows();
-          refreshSummaryOnly();
-        });
-        block.querySelector('.season-ep-add').addEventListener('click', ()=>{
-          season.episodes.push({ name: `Episode ${season.episodes.length+1}`, url: '' });
-          renderSeasonEpRows();
-          refreshSummaryOnly();
-        });
-        renderSeasonEpRows();
-        seasonRowsWrap.appendChild(block);
-      });
-      if (seasonsArr.length === 0){
-        const e = document.createElement('div');
-        e.className = 'empty';
-        e.textContent = 'Belum ada season. Channel ini masih memakai "Daftar Episode" biasa di bawah (kalau diisi).';
-        seasonRowsWrap.appendChild(e);
-      }
-    }
-    seasonWrap.querySelector('.season-add').addEventListener('click', ()=>{
-      if (!Array.isArray(state.data.channels[originalIdx].seasons)){
-        state.data.channels[originalIdx].seasons = [];
-      }
-      const arr = state.data.channels[originalIdx].seasons;
-      arr.push({ name: `Season ${arr.length+1}`, episodes: [] });
-      renderSeasonRows();
-      refreshSummaryOnly();
-    });
-    renderSeasonRows();
-    body.appendChild(seasonWrap);
-
-    // ===== Daftar Episode (opsional) =====
-    // Kalau diisi (lebih dari 0 episode), channel ini di aplikasi akan
-    // menampilkan popup pilihan "Putar Semua" / "Pilih Episode" saat
-    // diklik, bukan langsung memutar field "url" biasa di atas. Field
-    // "url" tetap dibiarkan apa adanya (diabaikan aplikasi kalau daftar
-    // episode ini terisi), supaya gampang dibalik ke mode channel biasa
-    // dengan menghapus semua episode di sini.
-    const epWrap = document.createElement('div');
-    epWrap.style.cssText = 'margin:14px 0; padding:10px; border:1px solid var(--line); border-radius:8px;';
-    epWrap.innerHTML = `
-      <div style="font-weight:600; margin-bottom:4px;">Daftar Episode (opsional)</div>
-      <p class="hint" style="margin-top:0;">
-        Isi kalau channel ini sebenarnya kumpulan beberapa link (mis. 12 episode anime). Kalau diisi, field
-        "url"/"stream_url" di atas diabaikan -- aplikasi akan menawarkan "Putar Semua" (berurutan, tanpa putus)
-        atau "Pilih Episode" (putar satu saja) saat channel ini diklik. Kosongkan semua episode untuk kembali
-        ke channel biasa satu URL.
-      </p>
-      <div class="ep-rows"></div>
-      <button class="btn-ghost btn-sm ep-add" type="button">+ Tambah episode</button>
-    `;
-    const epRowsWrap = epWrap.querySelector('.ep-rows');
-
-    function renderEpisodeRows(){
-      epRowsWrap.innerHTML = '';
-      const episodes = Array.isArray(ch.episodes) ? ch.episodes : [];
-      episodes.forEach((ep, epIdx)=>{
-        const row = document.createElement('div');
-        row.style.cssText = 'display:flex; gap:6px; margin-bottom:6px; align-items:center;';
-        row.innerHTML = `
-          <span class="badge muted" style="min-width:28px; text-align:center;">${epIdx+1}</span>
-          <input type="text" class="ep-name" placeholder="Nama episode, mis. Episode 1" value="${escapeAttr(ep.name||'')}" style="flex:1;">
-          <input type="text" class="ep-url" placeholder="URL episode" value="${escapeAttr(ep.url||'')}" style="flex:2;">
-          <input type="text" class="ep-type" placeholder="Tipe (opsional)" value="${escapeAttr(ep.type||'')}" style="max-width:90px;" title="Isi cuma kalau link ini redirect/link pendek yang tidak kelihatan ekstensinya (hls/dash/mp4). Kosongkan untuk link biasa.">
-          <button class="btn-ghost btn-sm ep-del" type="button" style="color:#ff6b6b; border-color:#ff6b6b;">Hapus</button>
-        `;
-        row.querySelector('.ep-name').addEventListener('change', e=>{ ep.name = e.target.value; });
-        row.querySelector('.ep-url').addEventListener('change', e=>{ ep.url = e.target.value; });
-        row.querySelector('.ep-type').addEventListener('change', e=>{
-          if (e.target.value.trim()) ep.type = e.target.value.trim();
-          else delete ep.type;
-        });
-        row.querySelector('.ep-del').addEventListener('click', ()=>{
-          episodes.splice(epIdx, 1);
-          if (episodes.length === 0) delete state.data.channels[originalIdx].episodes;
-          renderEpisodeRows();
-          refreshSummaryOnly();
-        });
-        epRowsWrap.appendChild(row);
-      });
-      if (episodes.length === 0){
-        const e = document.createElement('div');
-        e.className = 'empty';
-        e.textContent = 'Belum ada episode. Channel ini masih memakai field "url" biasa di atas.';
-        epRowsWrap.appendChild(e);
-      }
-    }
-    epWrap.querySelector('.ep-add').addEventListener('click', ()=>{
-      if (!Array.isArray(state.data.channels[originalIdx].episodes)){
-        state.data.channels[originalIdx].episodes = [];
-      }
-      state.data.channels[originalIdx].episodes.push({ name: `Episode ${state.data.channels[originalIdx].episodes.length+1}`, url: '' });
-      renderEpisodeRows();
-      refreshSummaryOnly();
-    });
-    renderEpisodeRows();
-    body.appendChild(epWrap);
 
     const addFieldRow = document.createElement('div');
     addFieldRow.style.cssText = 'display:flex; gap:8px; margin-bottom:12px;';
