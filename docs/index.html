@@ -664,7 +664,11 @@
     } catch (e){
       console.error(e);
       setStatus('Gagal memuat', 'bad');
-      toast('Gagal memuat: ' + e.message, 'err');
+      if (isCf() && /^404/.test(e.message)){
+        toast('Worker masih kosong (belum ada channels.json). Pilih server GitHub, Muat data lama, lalu ganti server ke Cloudflare dan klik Simpan.', 'err');
+      } else {
+        toast('Gagal memuat: ' + e.message, 'err');
+      }
     } finally {
       $('btnLoad').disabled = false;
     }
@@ -724,6 +728,31 @@
     // sengaja. Tab JSON Mentah cuma berlaku kalau kamu sendiri menekan
     // tombol "Terapkan ke form" di tab itu.
     ensureShape();
+
+    // Tujuan simpan = pilihan server di form SEKARANG. Dengan begini data yang dimuat
+    // dari GitHub bisa langsung disimpan ke Cloudflare (migrasi) tanpa Muat ulang.
+    const prevBackend = state.backend;
+    state.backend = $('cfgBackend').value;
+    state.workerUrl = $('cfgWorkerUrl').value.trim().replace(/\/+$/,'');
+    state.owner = $('cfgOwner').value.trim();
+    state.repo = $('cfgRepo').value.trim();
+    state.branch = $('cfgBranch').value.trim() || 'main';
+    state.path = $('cfgPath').value.trim().replace(/^\/+/,'') || 'channels.json';
+    state.featuresPath = $('cfgFeaturesPath').value.trim().replace(/^\/+/,'');
+    state.token = $('cfgToken').value.trim();
+    if (state.backend !== prevBackend){
+      // SHA milik server lama tidak berlaku di server baru.
+      state.sha = null; state.featuresSha = null;
+    }
+    if (isCf() && (!/^https:\/\//.test(state.workerUrl) || !state.token)){
+      toast('Isi URL Worker (https://...) dan ADMIN_KEY dulu.', 'err');
+      return;
+    }
+    if (!isCf() && (!state.owner || !state.repo || !state.token)){
+      toast('Isi Owner, Repo, dan Token GitHub dulu.', 'err');
+      return;
+    }
+    if (isCf() && !state.featuresPath && state.features) state.featuresPath = 'config/features.json';
 
     const baseMsg = $('commitMsg').value.trim() || 'Update via Panel Channels';
 
