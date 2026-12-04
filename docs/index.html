@@ -242,7 +242,6 @@
         <div class="tab" data-tab="menus">Menu & Sub-kategori</div>
         <div class="tab" data-tab="playlistsrc">Sumber Playlist</div>
         <div class="tab" data-tab="vpnservers">Server VPN</div>
-        <div class="tab" data-tab="paid">Channel Berbayar</div>
         <div class="tab" data-tab="raw">JSON Mentah</div>
       </div>
 
@@ -393,38 +392,6 @@
         </div>
       </div>
 
-
-      <!-- TAB: PAID (Channel Berbayar / paid.json) -->
-      <div class="tabpanel" id="tab-paid">
-        <p class="hint">
-          Tab ini mengatur file <code>paid.json</code> untuk <b>StarVision Receiver</b>: daftar KODE STB penonton
-          yang sudah membayar QRIS dan kamu aktifkan. Penonton membuka channel bertanda <code>berbayar: true</code>
-          (tandai lewat tab Channel, tombol + Field) → layar TV-nya menampilkan QRIS + KODE STB → ia membayar dan
-          mengirim kodenya ke kamu → kamu cek uangnya masuk di DANA → aktifkan kodenya di sini → channel di STB-nya
-          terbuka otomatis (aplikasi mengecek file ini tiap 15 detik).
-        </p>
-
-        <h2 style="font-size:14px; margin:18px 0 4px;">Aktifkan kode baru</h2>
-        <div class="toolbar">
-          <input type="text" id="paidCode" placeholder="KODE STB, mis. XK7P2Q" style="max-width:200px; text-transform:uppercase;">
-          <select id="paidChannelSelect" style="max-width:280px;"></select>
-          <button class="btn-primary btn-sm" id="btnAddPaid">+ Aktifkan</button>
-        </div>
-        <p class="hint">Pilih channel yang dibuka untuk kode itu, atau pilih "SEMUA channel berbayar".
-          Mengaktifkan kode yang sama lagi akan menambahkan channel ke daftarnya.</p>
-
-        <hr style="border-color:var(--line); margin:20px 0;">
-
-        <h2 style="font-size:14px; margin-bottom:4px;">Kode yang sudah aktif</h2>
-        <div class="list" id="paidList"></div>
-
-        <div class="toolbar" style="margin-top:16px;">
-          <button class="btn-primary btn-sm" id="btnSavePaid">Simpan paid.json sekarang</button>
-        </div>
-        <p class="hint">Tombol di atas menyimpan <b>hanya</b> paid.json. Tombol Simpan utama di atas juga ikut
-          menyimpan paid.json. File disimpan di root repo (sejajar channels.json).</p>
-      </div>
-
       <!-- TAB: RAW -->
       <div class="tabpanel" id="tab-raw">
         <p class="hint">Mode mentah untuk edit langsung / tempel JSON lengkap. Tekan "Terapkan ke form" untuk menyinkronkan ke tab lain, atau edit di tab lain lalu buka tab ini untuk melihat hasilnya.</p>
@@ -476,9 +443,6 @@
     data:null,        // parsed channels.json
     featuresSha:null,
     features:null,    // parsed config/features.json (optional)
-    paidSha:null,
-    paid:null,        // parsed paid.json (aktivasi channel berbayar)
-    paidLoaded:false,
     stringsXmlDefaults: null // { source1, source2 } hasil baca strings.xml, cuma buat ditampilkan
   };
 
@@ -684,17 +648,6 @@
         state.featuresSha = null;
       }
 
-      // paid.json: best-effort juga -- belum ada file = mulai dari kosong,
-      // file dibuat saat pertama kali disimpan dari tab Channel Berbayar.
-      try {
-        const pd = await fetchJsonFile('paid.json');
-        state.paid = pd.data; state.paidSha = pd.sha;
-      } catch(e) {
-        state.paid = { unlocked:{}, semua:[] }; state.paidSha = null;
-      }
-      ensurePaidShape();
-      state.paidLoaded = true;
-
       // Best-effort, cuma buat ditampilkan -- kalau gagal/path beda,
       // kartu Source 1/2 nanti cuma bilang "tidak diketahui".
       await tryLoadStringsXmlDefaults();
@@ -723,7 +676,7 @@
 
   $('btnForget').addEventListener('click', ()=>{
     localStorage.removeItem(LS_KEY);
-    state = { backend:'cloudflare', workerUrl:'', owner:'', repo:'', branch:'main', path:'', featuresPath:'', token:'', sha:null, data:null, featuresSha:null, features:null, paidSha:null, paid:null, paidLoaded:false };
+    state = { backend:'cloudflare', workerUrl:'', owner:'', repo:'', branch:'main', path:'', featuresPath:'', token:'', sha:null, data:null, featuresSha:null, features:null };
     $('cfgToken').value = '';
     $('cfgRemember').checked = false;
     $('cfgRememberToken').checked = false;
@@ -828,17 +781,6 @@
       }
     }
 
-    if (state.paidLoaded && state.paid){
-      try {
-        const r3 = await putFile('paid.json', state.paid, state.paidSha, baseMsg + ' (paid)');
-        state.paidSha = r3.content.sha;
-        results.push('✓ paid.json');
-      } catch (e){
-        console.error(e);
-        results.push(`✕ paid.json: ${e.message}`);
-      }
-    }
-
     const anyFail = results.some(r=>r.startsWith('✕'));
     setStatus(anyFail ? 'Sebagian gagal' : `Tersimpan · ${targetLabel()}`, anyFail ? 'bad' : 'live');
     toast(results.join('\n'), anyFail ? 'err' : 'ok');
@@ -863,98 +805,8 @@
     renderMenus();
     renderPlaylistSourceTab();
     renderVpnServersTab();
-    renderPaidTab();
     refreshRawFromState();
   }
-
-
-  // ================= PAID TAB (paid.json) =================
-  function ensurePaidShape(){
-    if (!state.paid || typeof state.paid !== 'object') state.paid = { unlocked:{}, semua:[] };
-    if (!state.paid.unlocked || typeof state.paid.unlocked !== 'object' || Array.isArray(state.paid.unlocked)) state.paid.unlocked = {};
-    if (!Array.isArray(state.paid.semua)) state.paid.semua = [];
-  }
-  function isPaidChannel(c){
-    const v = (c && (c.berbayar !== undefined ? c.berbayar : (c.paid !== undefined ? c.paid : c.premium)));
-    return v === true || String(v).toLowerCase() === 'true';
-  }
-  function renderPaidTab(){
-    ensurePaidShape();
-    const sel = $('paidChannelSelect');
-    if (sel){
-      const paidNames = (state.data && state.data.channels || []).filter(isPaidChannel).map(c=>String(c.name));
-      const allNames = (state.data && state.data.channels || []).map(c=>String(c.name));
-      const names = paidNames.length ? paidNames : allNames;
-      sel.innerHTML = '';
-      const optAll = document.createElement('option');
-      optAll.value = '*'; optAll.textContent = 'SEMUA channel berbayar';
-      sel.appendChild(optAll);
-      names.forEach(n=>{
-        const o = document.createElement('option');
-        o.value = n; o.textContent = n + (paidNames.length ? '' : ' (belum ditandai berbayar)');
-        sel.appendChild(o);
-      });
-    }
-    const wrap = $('paidList');
-    if (!wrap) return;
-    wrap.innerHTML = '';
-    const rows = [];
-    (state.paid.semua || []).forEach(code=>rows.push({ code, names:['*'], all:true }));
-    Object.keys(state.paid.unlocked || {}).forEach(code=>rows.push({ code, names: state.paid.unlocked[code] || [], all:false }));
-    if (!rows.length){
-      wrap.innerHTML = '<div class="empty">Belum ada kode yang aktif. Aktifkan kode pertama lewat form di atas.</div>';
-      return;
-    }
-    rows.forEach(r=>{
-      const div = document.createElement('div');
-      div.className = 'item';
-      const label = r.all || (r.names.length === 1 && r.names[0] === '*')
-        ? 'SEMUA channel berbayar'
-        : r.names.join(', ');
-      div.innerHTML = '<div style="flex:1;"><b style="letter-spacing:2px;">' + r.code + '</b>' +
-        '<div class="hint" style="margin:2px 0 0;">' + label + '</div></div>';
-      const del = document.createElement('button');
-      del.className = 'btn-ghost btn-sm';
-      del.textContent = 'Cabut';
-      del.addEventListener('click', ()=>{
-        if (r.all) state.paid.semua = state.paid.semua.filter(c=>c !== r.code);
-        else delete state.paid.unlocked[r.code];
-        renderPaidTab();
-        toast('Kode ' + r.code + ' dicabut dari daftar (belum tersimpan). Tekan Simpan paid.json.', 'ok');
-      });
-      div.appendChild(del);
-      wrap.appendChild(div);
-    });
-  }
-  $('btnAddPaid').addEventListener('click', ()=>{
-    ensurePaidShape();
-    const code = $('paidCode').value.trim().toUpperCase();
-    const target = $('paidChannelSelect').value;
-    if (!code){ toast('Isi KODE STB dari layar penonton dulu.', 'err'); return; }
-    if (target === '*'){
-      if (!state.paid.semua.includes(code)) state.paid.semua.push(code);
-    } else {
-      if (!Array.isArray(state.paid.unlocked[code])) state.paid.unlocked[code] = [];
-      if (!state.paid.unlocked[code].includes(target)) state.paid.unlocked[code].push(target);
-    }
-    $('paidCode').value = '';
-    renderPaidTab();
-    toast('Kode ' + code + ' diaktifkan untuk ' + (target === '*' ? 'SEMUA channel berbayar' : target) + ' (belum tersimpan). Tekan Simpan paid.json.', 'ok');
-  });
-  $('btnSavePaid').addEventListener('click', async ()=>{
-    if (!state.paidLoaded){ toast('Hubungkan & Muat data dulu.', 'err'); return; }
-    ensurePaidShape();
-    $('btnSavePaid').disabled = true;
-    try {
-      const r = await putFile('paid.json', state.paid, state.paidSha, 'Update paid.json via Panel Channels');
-      state.paidSha = r.content.sha;
-      toast('paid.json tersimpan. STB penonton akan terbuka otomatis maks. 15 detik setelah layarnya mengecek.', 'ok');
-    } catch(e){
-      console.error(e);
-      toast('Gagal menyimpan paid.json: ' + e.message, 'err');
-    }
-    $('btnSavePaid').disabled = false;
-  });
 
   // ================= VPN SERVERS TAB =================
   function renderVpnServersTab(){
