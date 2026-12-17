@@ -151,6 +151,33 @@
     background:rgba(255,178,36,.08); border:1px solid rgba(255,178,36,.3); color:var(--amber);
     border-radius:8px; padding:10px 12px; font-size:12.5px; margin-bottom:16px; line-height:1.5;
   }
+
+  /* ---- Autentikasi sumber playlist tambahan ---- */
+  details.auth-box{
+    background:rgba(0,0,0,.18); border:1px solid var(--line); border-radius:8px;
+    overflow:hidden;
+  }
+  details.auth-box > summary{
+    list-style:none; cursor:pointer; padding:9px 12px;
+    display:flex; align-items:center; gap:8px; font-size:13px; font-weight:600;
+  }
+  details.auth-box > summary::-webkit-details-marker{display:none;}
+  details.auth-box > summary::before{content:'▸'; color:var(--muted); font-size:11px; transition:transform .15s;}
+  details.auth-box[open] > summary::before{transform:rotate(90deg);}
+  .auth-body{padding:2px 12px 12px; display:grid; gap:10px;}
+  .auth-types{display:flex; gap:6px; flex-wrap:wrap;}
+  .auth-types button{
+    background:transparent; border:1px solid var(--line); color:var(--muted);
+    padding:6px 16px; border-radius:7px; font-size:13px;
+  }
+  .auth-types button.active{background:rgba(0,217,217,.16); border-color:var(--cyan); color:var(--text);}
+  .auth-fields{display:grid; gap:8px;}
+  .auth-secret{display:flex; gap:6px;}
+  .auth-secret input{flex:1; min-width:0;}
+  .auth-body textarea{min-height:74px; font-family:'Consolas',monospace; font-size:12.5px; line-height:1.5;}
+  .auth-note{color:var(--muted); font-size:12px; line-height:1.55; margin:0;}
+  .auth-note.warn{color:var(--amber);}
+  .auth-error{color:var(--danger); font-size:12px; line-height:1.5; margin:0; display:none;}
   footer{text-align:center; color:var(--muted); font-size:12px; padding:30px 20px 50px;}
   @media(max-width:640px){
     .grid-2,.grid-3{grid-template-columns:1fr;}
@@ -302,7 +329,9 @@
           <p class="hint">
             Tambahkan link playlist baru (seperti link Vision+ dulu) tanpa perlu build ulang APK sama sekali.
             Begitu disimpan, link ini otomatis aktif di SEMUA perangkat. Tiap sumber dicek dulu isinya sebelum
-            ditambahkan.
+            ditambahkan. Kalau sumbernya butuh login/token, isi bagian <b>🔐 Autentikasi</b> di bawah
+            (Basic, Bearer, atau header tambahan) — autentikasi itu ikut dipakai aplikasi setiap mengambil
+            playlist sumber tersebut.
           </p>
           <div class="toolbar">
             <input type="text" id="newExtraSourceLabel" placeholder="Nama (opsional), mis. Nex Parabola" style="max-width:220px;">
@@ -313,6 +342,7 @@
             <input type="text" id="newExtraSourceMenu" list="menuLabelSuggest" placeholder="Tampil sebagai menu dropdown (opsional), mis. NEX PARABOLA" style="flex:1;">
           </div>
           <datalist id="menuLabelSuggest"></datalist>
+          <div id="newExtraSourceAuth" style="margin-bottom:14px;"></div>
           <div id="newExtraSourcePreview"></div>
           <div class="list" id="extraSourceList"></div>
 
@@ -801,6 +831,16 @@
     }
     if (isCf() && !state.featuresPath && state.features) state.featuresPath = 'config/features.json';
 
+    // Autentikasi sumber tambahan yang belum lengkap (mis. Bearer dipilih
+    // tapi token kosong) jangan sampai ikut tersimpan — sumbernya pasti
+    // gagal dimuat di aplikasi. Berhenti di sini, belum ada yang disimpan.
+    const authSaveError = validateAllExtraSourceAuths();
+    if (authSaveError){
+      toast(authSaveError, 'err');
+      setStatus('Autentikasi sumber belum lengkap', 'bad');
+      return;
+    }
+
     const baseMsg = $('commitMsg').value.trim() || 'Update via Panel Channels';
 
     $('btnSave').disabled = true;
@@ -1156,19 +1196,310 @@
     });
   }
 
+
+  // ---- Autentikasi sumber playlist tambahan ----
+  // Disimpan di features.json sebagai extraSources[].auth:
+  //   { type:'none'|'basic'|'bearer', username, password, token,
+  //     headers:{ 'X-API-Key':'...', 'Referer':'...' } }
+  // Aplikasi Android mengirimnya sebagai header saat mengambil playlist.
+  // Header tambahan diterapkan SETELAH Basic/Bearer (jadi header
+  // "Authorization" di sana menang kalau dua-duanya diisi).
+  const AUTH_HEADER_NAME_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+
+  // Rapikan auth dari JSON (termasuk yang ditulis manual) ke bentuk baku.
+  // Mengembalikan null kalau tidak ada autentikasi sama sekali.
+  function normalizeAuth(auth){
+    if (!auth || typeof auth !== 'object' || Array.isArray(auth)) return null;
+    let type = String(auth.type || 'none').trim().toLowerCase();
+    if (type === 'basic-auth' || type === 'http-basic') type = 'basic';
+    if (type === 'bearer-token' || type === 'token') type = 'bearer';
+    if (type !== 'basic' && type !== 'bearer') type = 'none';
+
+    let headers = {};
+    if (Array.isArray(auth.headers)){
+      // Bentuk lama/manual: [{name, value}, ...] atau ["Nama: nilai", ...]
+      auth.headers.forEach(h=>{
+        if (h && typeof h === 'object' && h.name) headers[String(h.name).trim()] = String(h.value ?? '');
+        else if (typeof h === 'string'){
+          const i = h.indexOf(':');
+          if (i > 0) headers[h.slice(0,i).trim()] = h.slice(i+1).trim();
+        }
+      });
+    } else if (auth.headers && typeof auth.headers === 'object'){
+      Object.entries(auth.headers).forEach(([k,v])=>{
+        if (String(k).trim()) headers[String(k).trim()] = String(v ?? '');
+      });
+    }
+    Object.keys(headers).forEach(k=>{ if (!headers[k].trim()) delete headers[k]; });
+
+    const out = Object.assign({}, auth, { type });
+    delete out.username; delete out.password; delete out.token; delete out.headers;
+    if (type === 'basic'){
+      out.username = String(auth.username || '').trim();
+      out.password = String(auth.password || '');
+    }
+    if (type === 'bearer'){
+      out.token = String(auth.token || '').trim().replace(/^Bearer\s+/i, '');
+    }
+    if (Object.keys(headers).length) out.headers = headers;
+    if (type === 'none' && !out.headers) return null;
+    return out;
+  }
+
+  function authLabel(auth){
+    const a = normalizeAuth(auth);
+    if (!a) return '';
+    const parts = [];
+    if (a.type === 'bearer') parts.push('Bearer');
+    else if (a.type === 'basic') parts.push('Basic');
+    const n = a.headers ? Object.keys(a.headers).length : 0;
+    if (n) parts.push(n + ' header');
+    return parts.join(' + ');
+  }
+
+  // Teks header tambahan: satu header per baris, "Nama-Header: nilai".
+  function parseAuthHeadersText(text){
+    const headers = {};
+    const errors = [];
+    String(text || '').split(/\r?\n/).forEach(rawLine=>{
+      const line = rawLine.trim();
+      if (!line || line.startsWith('#')) return;
+      const i = line.indexOf(':');
+      if (i <= 0){
+        errors.push(`Baris header "${line}" tidak valid — tulis seperti "X-API-Key: nilainya".`);
+        return;
+      }
+      const name = line.slice(0, i).trim();
+      const value = line.slice(i + 1).trim();
+      if (!AUTH_HEADER_NAME_RE.test(name)){
+        errors.push(`Nama header "${name}" tidak valid (hanya huruf, angka, dan tanda - _ .).`);
+        return;
+      }
+      if (!value){
+        errors.push(`Header "${name}" belum ada nilainya.`);
+        return;
+      }
+      // Nama yang sama ditulis dua kali (beda huruf besar/kecil): yang
+      // terakhir yang dipakai, jangan sampai terkirim dobel.
+      Object.keys(headers).forEach(k=>{
+        if (k.toLowerCase() === name.toLowerCase()) delete headers[k];
+      });
+      headers[name] = value;
+    });
+    return { headers, errors };
+  }
+
+  function authHeadersToText(headers){
+    if (!headers || typeof headers !== 'object') return '';
+    return Object.entries(headers).map(([k,v])=>`${k}: ${v}`).join('\n');
+  }
+
+  // Periksa auth sebelum dicek/ditambah/disimpan. null = beres.
+  function validateAuth(auth, sourceName){
+    const a = normalizeAuth(auth);
+    if (!a) return null;
+    const who = sourceName ? `Sumber "${sourceName}": ` : '';
+    if (a.type === 'bearer'){
+      if (!a.token) return who + 'autentikasi Bearer dipilih tapi tokennya masih kosong.';
+      if (/\s/.test(a.token)) return who + 'token Bearer tidak boleh mengandung spasi/baris baru — tempel tokennya saja.';
+    }
+    if (a.type === 'basic'){
+      if (!a.username) return who + 'autentikasi Basic dipilih tapi username-nya masih kosong.';
+      if (a.username.includes(':')) return who + 'username Basic tidak boleh mengandung tanda titik dua (:).';
+    }
+    if (a.headers){
+      for (const [k,v] of Object.entries(a.headers)){
+        if (!AUTH_HEADER_NAME_RE.test(k)) return who + `nama header "${k}" tidak valid.`;
+        if (!String(v).trim()) return who + `header "${k}" belum ada nilainya.`;
+        if (/[\r\n]/.test(String(v))) return who + `nilai header "${k}" tidak boleh mengandung baris baru.`;
+      }
+    }
+    return null;
+  }
+
+  function validateAllExtraSourceAuths(){
+    const list = (state.features && Array.isArray(state.features.extraSources))
+      ? state.features.extraSources : [];
+    for (const src of list){
+      if (!src || typeof src !== 'object') continue;
+      const err = validateAuth(src.auth, src.label || src.url || '');
+      if (err) return err + ' Perbaiki dulu di tab Sumber Playlist, baru simpan.';
+    }
+    return null;
+  }
+
+  // Header yang benar-benar dikirim saat "Cek dulu" / "Cek status".
+  function buildAuthHeaders(auth){
+    const a = normalizeAuth(auth);
+    const headers = {};
+    if (!a) return headers;
+    if (a.type === 'bearer' && a.token) headers['Authorization'] = 'Bearer ' + a.token;
+    if (a.type === 'basic' && a.username){
+      headers['Authorization'] = 'Basic ' + b64encodeUnicode(a.username + ':' + (a.password || ''));
+    }
+    if (a.headers){
+      Object.entries(a.headers).forEach(([k,v])=>{
+        Object.keys(headers).forEach(existing=>{
+          if (existing.toLowerCase() === k.toLowerCase()) delete headers[existing];
+        });
+        headers[k] = v;
+      });
+    }
+    return headers;
+  }
+
+  function authEditorHtml(auth){
+    const a = normalizeAuth(auth);
+    const type = a ? a.type : 'none';
+    const label = authLabel(a);
+    return `
+    <details class="auth-box" ${a ? 'open' : ''}>
+      <summary>🔐 Autentikasi
+        <span class="badge cyan" data-auth-badge style="${label ? '' : 'display:none;'}">${escapeHtml(label)}</span>
+      </summary>
+      <div class="auth-body">
+        <div class="auth-types">
+          <button type="button" data-auth-type="none" class="${type==='none'?'active':''}">None</button>
+          <button type="button" data-auth-type="basic" class="${type==='basic'?'active':''}">Basic</button>
+          <button type="button" data-auth-type="bearer" class="${type==='bearer'?'active':''}">Bearer</button>
+        </div>
+        <div class="auth-fields" data-auth-fields="basic" style="${type==='basic'?'':'display:none;'}">
+          <input type="text" data-auth-field="username" placeholder="Username" autocomplete="off"
+                 value="${escapeAttr(a && a.username ? a.username : '')}">
+          <div class="auth-secret">
+            <input type="password" data-auth-field="password" placeholder="Password" autocomplete="off"
+                   value="${escapeAttr(a && a.password ? a.password : '')}">
+            <button type="button" class="btn-ghost btn-sm" data-auth-toggle="password">Lihat</button>
+          </div>
+        </div>
+        <div class="auth-fields" data-auth-fields="bearer" style="${type==='bearer'?'':'display:none;'}">
+          <div class="auth-secret">
+            <input type="password" data-auth-field="token" placeholder="Token" autocomplete="off"
+                   value="${escapeAttr(a && a.token ? a.token : '')}">
+            <button type="button" class="btn-ghost btn-sm" data-auth-toggle="token">Lihat</button>
+          </div>
+          <p class="auth-note">Isi tokennya saja — kata <code>Bearer</code> ditambahkan otomatis oleh aplikasi.</p>
+        </div>
+        <div class="auth-fields">
+          <label style="margin:0;">Header tambahan (opsional, satu per baris)</label>
+          <textarea data-auth-field="headers" spellcheck="false"
+            placeholder="X-API-Key: isi-kuncinya&#10;Referer: https://contoh.com/&#10;User-Agent: Mozilla/5.0 ...">${escapeHtml(authHeadersToText(a && a.headers))}</textarea>
+        </div>
+        <p class="auth-error" data-auth-error></p>
+        <p class="auth-note warn">⚠ Token/password/header ini tersimpan apa adanya di
+          <code>config/features.json</code> dan dibaca aplikasi — siapa pun yang bisa membaca file itu
+          (mis. kalau repo-nya publik) bisa melihatnya. Jangan pakai token yang juga dipakai untuk hal lain.</p>
+        <p class="auth-note">Cek dari panel ini lewat browser, jadi bisa gagal karena CORS atau header yang
+          dilarang browser (User-Agent, Cookie, Referer) walau linknya hidup. Aplikasi Android tidak kena
+          batas itu — kalau cek di sini gagal tapi kamu yakin auth-nya benar, pakai
+          "Tetap tambahkan" lalu uji langsung di aplikasi.</p>
+      </div>
+    </details>`;
+  }
+
+  // Pasang editor autentikasi di sebuah elemen. onChange(auth, errors)
+  // dipanggil tiap ada perubahan (untuk kartu sumber yang sudah ada).
+  function mountAuthEditor(root, initialAuth, onChange){
+    if (!root) return { getAuth:()=>({auth:null, errors:[]}), reset:()=>{} };
+    root.innerHTML = authEditorHtml(initialAuth);
+    let type = (normalizeAuth(initialAuth) || {}).type || 'none';
+    const field = (name)=>root.querySelector(`[data-auth-field="${name}"]`);
+    const badge = root.querySelector('[data-auth-badge]');
+    const errorEl = root.querySelector('[data-auth-error]');
+
+    function read(){
+      const parsed = parseAuthHeadersText(field('headers').value);
+      const raw = { type, headers: parsed.headers };
+      if (type === 'basic'){
+        raw.username = field('username').value.trim();
+        raw.password = field('password').value;
+      }
+      if (type === 'bearer') raw.token = field('token').value.trim();
+      const auth = normalizeAuth(raw);
+      const errors = parsed.errors.slice();
+      const vErr = validateAuth(auth);
+      if (vErr) errors.push(vErr);
+      errorEl.textContent = errors.join(' ');
+      errorEl.style.display = errors.length ? 'block' : 'none';
+      const label = authLabel(auth);
+      badge.textContent = label;
+      badge.style.display = label ? '' : 'none';
+      return { auth, errors };
+    }
+    function emit(){
+      const r = read();
+      if (onChange) onChange(r.auth, r.errors);
+      return r;
+    }
+    function refreshType(){
+      root.querySelectorAll('[data-auth-type]').forEach(btn=>{
+        btn.classList.toggle('active', btn.dataset.authType === type);
+      });
+      root.querySelectorAll('[data-auth-fields]').forEach(el=>{
+        el.style.display = el.dataset.authFields === type ? '' : 'none';
+      });
+    }
+
+    root.querySelectorAll('[data-auth-type]').forEach(btn=>{
+      btn.addEventListener('click', ()=>{ type = btn.dataset.authType; refreshType(); emit(); });
+    });
+    root.querySelectorAll('[data-auth-field]').forEach(el=>{
+      el.addEventListener('input', emit);
+      el.addEventListener('change', emit);
+    });
+    root.querySelectorAll('[data-auth-toggle]').forEach(btn=>{
+      btn.addEventListener('click', ()=>{
+        const input = field(btn.dataset.authToggle);
+        const show = input.type === 'password';
+        input.type = show ? 'text' : 'password';
+        btn.textContent = show ? 'Sembunyi' : 'Lihat';
+      });
+    });
+    refreshType();
+    read();
+
+    return {
+      getAuth: read,
+      reset(){
+        type = 'none';
+        ['username','password','token','headers'].forEach(name=>{ field(name).value = ''; });
+        refreshType();
+        read();
+        const details = root.querySelector('details.auth-box');
+        if (details) details.open = false;
+      }
+    };
+  }
+
+  // Editor autentikasi untuk form "tambah sumber baru" (dipasang sekali,
+  // isinya tidak ikut ter-reset saat daftar sumber digambar ulang).
+  const newExtraSourceAuthEditor = mountAuthEditor($('newExtraSourceAuth'), null, null);
+
   // ---- Cek isi sebuah URL playlist (JSON channels.json ATAU M3U) ----
   // Fetch langsung dari browser. Kalau sumbernya tidak mengizinkan CORS,
   // pengecekan di sini bisa gagal walau linknya sebenarnya hidup -- itu
   // batasan browser, bukan berarti linknya mati (aplikasi Android tidak
   // kena masalah CORS karena itu bukan browser).
-  async function fetchAndAnalyzePlaylist(url){
+  async function fetchAndAnalyzePlaylist(url, auth){
+    const headers = buildAuthHeaders(auth);
+    const hasAuth = Object.keys(headers).length > 0;
     try {
-      const res = await fetch(url, { cache: 'no-store' });
-      if (!res.ok) return { ok:false, error: `HTTP ${res.status}` };
+      const res = await fetch(url, { cache: 'no-store', headers });
+      if (!res.ok){
+        let msg = `HTTP ${res.status}`;
+        if (res.status === 401 || res.status === 403){
+          msg += hasAuth
+            ? ' — server menolak autentikasinya. Periksa lagi type (Basic/Bearer), username/password/token, dan header tambahannya.'
+            : ' — sumber ini sepertinya butuh autentikasi. Isi bagian 🔐 Autentikasi lalu cek lagi.';
+        }
+        return { ok:false, error: msg };
+      }
       const text = await res.text();
       return analyzePlaylistText(text);
     } catch(e){
-      return { ok:false, error: 'Gagal diakses dari browser (kemungkinan server sumbernya tidak mengizinkan CORS). Coba buka linknya langsung di tab baru untuk cek manual.' };
+      return { ok:false, error: 'Gagal diakses dari browser (kemungkinan server sumbernya tidak mengizinkan CORS'
+        + (hasAuth ? ', atau header autentikasinya memicu penolakan CORS / termasuk header yang dilarang browser seperti User-Agent, Cookie, Referer' : '')
+        + '). Itu batasan browser, bukan bukti linknya mati — aplikasi Android tidak kena CORS. Coba buka linknya langsung di tab baru untuk cek manual, atau tetap tambahkan lalu uji di aplikasi.' };
     }
   }
 
@@ -1294,10 +1625,14 @@
     const list = state.features.extraSources;
 
     // Migrasi otomatis dari format lama (array berisi string polos)
-    // ke format baru {url, active, label}.
+    // ke format baru {url, active, label}. Auth yang ditulis manual juga
+    // dirapikan ke bentuk baku di sini.
     list.forEach((src, idx)=>{
       if (typeof src === 'string'){
         list[idx] = { url: src, active: true, label: '' };
+      } else if (src && typeof src === 'object'){
+        const a = normalizeAuth(src.auth);
+        if (a) src.auth = a; else delete src.auth;
       }
     });
 
@@ -1310,15 +1645,18 @@
       const row = document.createElement('div');
       row.className = 'list-item';
       row.style.cssText = 'flex-direction:column; align-items:stretch; gap:10px;';
+      const aLabel = authLabel(src.auth);
       row.innerHTML = `
         <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
           <input type="text" data-f="label" placeholder="Nama (opsional)" value="${escapeAttr(src.label||'')}" style="max-width:160px;">
           <input type="text" data-f="url" value="${escapeAttr(src.url)}" style="flex:1; min-width:160px;">
+          <span class="badge cyan" data-el="authBadge" style="${aLabel?'':'display:none;'}">🔐 ${escapeHtml(aLabel)}</span>
           <span class="badge ${src.active?'ok':'muted'}">${src.active?'Aktif':'Nonaktif'}</span>
         </div>
         <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
           <input type="text" data-f="menu" list="menuLabelSuggest" placeholder="Tampil sebagai menu dropdown (kosongkan = masuk LIVE TV)" value="${escapeAttr(src.menu||'')}" style="flex:1; min-width:160px;">
         </div>
+        <div data-el="auth"></div>
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
           <button class="btn-ghost btn-sm" data-act="check">Cek status</button>
           <button class="btn-ghost btn-sm" data-act="toggle">${src.active?'Sembunyikan':'Aktifkan'}</button>
@@ -1333,6 +1671,15 @@
         if (v) src.menu = v; else delete src.menu;
         renderMenuOrder();
       });
+      // Editor autentikasi sumber ini: perubahan langsung masuk ke data
+      // (belum tersimpan ke GitHub sampai tombol Simpan ditekan).
+      mountAuthEditor(row.querySelector('[data-el=auth]'), src.auth, (auth)=>{
+        if (auth) src.auth = auth; else delete src.auth;
+        const badge = row.querySelector('[data-el=authBadge]');
+        const label = authLabel(auth);
+        badge.textContent = label ? '🔐 ' + label : '';
+        badge.style.display = label ? '' : 'none';
+      });
       row.querySelector('[data-act=toggle]').addEventListener('click', ()=>{
         src.active = !src.active;
         renderExtraSources();
@@ -1346,57 +1693,81 @@
       });
       row.querySelector('[data-act=check]').addEventListener('click', async ()=>{
         const previewEl = row.querySelector('[data-el=preview]');
+        const authError = validateAuth(src.auth, src.label || src.url);
+        if (authError){
+          previewEl.innerHTML = renderPreviewHtml({ ok:false, error: authError });
+          return;
+        }
         previewEl.innerHTML = '<div class="hint">Mengecek...</div>';
-        const result = await fetchAndAnalyzePlaylist(src.url);
+        const result = await fetchAndAnalyzePlaylist(src.url, src.auth);
         previewEl.innerHTML = renderPreviewHtml(result);
       });
       wrap.appendChild(row);
     });
   }
 
-  function addExtraSourceNow(url, label, menu){
+  function addExtraSourceNow(url, label, menu, auth){
     menu = (menu===undefined ? ($('newExtraSourceMenu')?.value||'') : menu).trim();
     if (state.features.extraSources.some(s=>(typeof s==='string'?s:s.url).toLowerCase()===url.toLowerCase())){
-      toast('Link itu sudah ada di daftar.', 'err');
+      toast('Link itu sudah ada di daftar. Kalau mau mengganti autentikasinya, edit di kartu sumber itu di bawah.', 'err');
       return;
     }
     const entry = { url, active: true, label: label||'' };
     if (menu) entry.menu = menu;
+    const cleanAuth = normalizeAuth(auth);
+    if (cleanAuth) entry.auth = cleanAuth;
     state.features.extraSources.push(entry);
     $('newExtraSource').value = '';
     $('newExtraSourceLabel').value = '';
     if ($('newExtraSourceMenu')) $('newExtraSourceMenu').value = '';
+    newExtraSourceAuthEditor.reset();
     $('newExtraSourcePreview').innerHTML = '';
     renderExtraSources();
     renderMenuOrder();
-    toast('Sumber playlist ditambahkan. Simpan untuk menerapkannya ke semua perangkat.', 'ok');
+    toast('Sumber playlist ditambahkan' + (cleanAuth ? ' dengan autentikasi ' + authLabel(cleanAuth) : '')
+      + '. Simpan untuk menerapkannya ke semua perangkat.', 'ok');
   }
 
   $('btnCheckExtraSource').addEventListener('click', async ()=>{
     const url = $('newExtraSource').value.trim();
     const label = $('newExtraSourceLabel').value.trim();
-    if (!url) return;
+    if (!url){
+      toast('Isi link playlist-nya dulu.', 'err');
+      return;
+    }
+    if (!/^https?:\/\//i.test(url)){
+      toast('Link playlist harus diawali http:// atau https://', 'err');
+      return;
+    }
     if (!state.features){
       toast('Muat config/features.json dulu (isi path-nya di layar hubungkan).', 'err');
       return;
     }
+    const authResult = newExtraSourceAuthEditor.getAuth();
+    if (authResult.errors.length){
+      toast(authResult.errors.join(' '), 'err');
+      $('newExtraSourcePreview').innerHTML =
+        renderPreviewHtml({ ok:false, error: authResult.errors.join(' ') });
+      return;
+    }
+    const auth = authResult.auth;
 
     const previewEl = $('newExtraSourcePreview');
     previewEl.innerHTML = '<div class="hint">Mengecek...</div>';
-    const result = await fetchAndAnalyzePlaylist(url);
+    const result = await fetchAndAnalyzePlaylist(url, auth);
 
     if (!result.ok){
       previewEl.innerHTML = renderPreviewHtml(result) + `
         <button class="btn-ghost btn-sm" id="btnAddAnyway" style="margin-top:8px;">Tetap tambahkan (lewati pengecekan)</button>
       `;
-      $('btnAddAnyway').addEventListener('click', ()=> addExtraSourceNow(url, label));
+      $('btnAddAnyway').addEventListener('click', ()=> addExtraSourceNow(url, label, undefined, auth));
       return;
     }
 
     previewEl.innerHTML = renderPreviewHtml(result) + `
       <button class="btn-primary btn-sm" id="btnConfirmAddSource" style="margin-top:10px;">+ Tambah sumber ini</button>
     `;
-    $('btnConfirmAddSource').addEventListener('click', ()=> addExtraSourceNow(url, label));
+    $('btnConfirmAddSource').addEventListener('click', ()=> addExtraSourceNow(url, label, undefined, auth));
   });
 
   // ---- Global category order (lintas semua sumber) ----
