@@ -1125,17 +1125,34 @@
 
   // ---- Urutan menu dropdown (features.json -> menuOrder) ----
   // Menu yang dikenal = menu dari channels.json (tab Menu & Sub-kategori)
-  // + menu dari sumber tambahan (kolom "Tampil sebagai menu").
+  // + menu dari field "menu" di tiap channel (aplikasi membuat menu
+  //   dropdown dari field ini walau tidak ada entri di daftar "menus",
+  //   mis. menu:"anime" -> menu ANIME; labelnya id yang dihurufbesarkan,
+  //   sama seperti di SymphogearJsonConverter)
+  // + menu dari sumber tambahan (kolom "Tampil sebagai menu")
+  // + nama yang sudah tersimpan di menuOrder itu sendiri, supaya menu
+  //   yang sudah diatur posisinya tidak hilang dari daftar (dan tidak
+  //   ikut terhapus dari menuOrder saat tombol ▲▼ ditekan).
   function knownMenuLabels(){
     const labels = [];
     const add = (l)=>{
-      l = (l||'').trim();
+      l = String(l||'').trim();
       if (l && !labels.some(x=>x.toLowerCase()===l.toLowerCase())) labels.push(l);
     };
-    (state.data && Array.isArray(state.data.menus) ? state.data.menus : []).forEach(m=> add(m.label || m.id));
+    const menuIds = new Set();
+    (state.data && Array.isArray(state.data.menus) ? state.data.menus : []).forEach(m=>{
+      if (m && m.id) menuIds.add(String(m.id).trim().toLowerCase());
+      add(m.label || m.id);
+    });
+    (state.data && Array.isArray(state.data.channels) ? state.data.channels : []).forEach(c=>{
+      if (c && typeof c==='object' && c.menu && !menuIds.has(String(c.menu).trim().toLowerCase())){
+        add(String(c.menu).trim().toUpperCase());
+      }
+    });
     (state.features.extraSources||[]).forEach(src=>{
       if (src && typeof src==='object' && src.menu) add(src.menu);
     });
+    (Array.isArray(state.features.menuOrder) ? state.features.menuOrder : []).forEach(l=> add(l));
     return labels;
   }
 
