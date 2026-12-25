@@ -348,6 +348,17 @@
 
           <hr style="border-color:var(--line); margin:20px 0;">
 
+          <h2 style="font-size:14px; margin-bottom:4px;">▶️ Kunci API YouTube (NextTube)</h2>
+          <p class="hint">
+            Tempel Kunci API YouTube Data API v3 di sini supaya Beranda dan Shorts NextTube termuat Native
+            di semua perangkat. Isi sekali saja, lalu tekan tombol <b>Simpan</b> panel dan <b>REFRESH</b>
+            sekali di aplikasi. Kunci tersimpan di <code>config/features.json</code> sebagai
+            <code>youtubeApiKey</code> dan tidak ditampilkan penuh di panel.
+          </p>
+          <div class="list" id="youtubeApiKeyBox"></div>
+
+          <hr style="border-color:var(--line); margin:20px 0;">
+
           <h2 style="font-size:14px; margin-bottom:4px;">Urutan menu dropdown</h2>
           <p class="hint">
             Menu yang muncul di dropdown aplikasi (seperti SPORT atau menu baru dari sumber tambahan). <b>LIVE TV</b> selalu
@@ -1119,8 +1130,46 @@
 
     renderBuiltinSources();
     renderExtraSources();
+    renderYoutubeApiKey();
     renderMenuOrder();
     renderGlobalCatOrder();
+  }
+
+  // ---- Kunci API YouTube (features.json -> youtubeApiKey) ----
+  function renderYoutubeApiKey(){
+    const wrap = $('youtubeApiKeyBox');
+    if (!wrap || !state.features) return;
+    const current = String(state.features.youtubeApiKey || '');
+    const masked = current ? '••••••••' + current.slice(-4) : '';
+    wrap.innerHTML = '';
+    const card = document.createElement('div');
+    card.className = 'list-item';
+    card.style.cssText = 'flex-direction:column; align-items:stretch; gap:10px;';
+    card.innerHTML = `
+      <div style="display:flex; align-items:center; gap:10px;">
+        <div class="name" style="flex:1;">Kunci API YouTube</div>
+        <span class="badge ${current?'ok':'bad'}">${current ? 'Terisi ' + escapeHtml(masked) : 'Belum diisi'}</span>
+      </div>
+      <input type="password" data-f="youtubeApiKey" autocomplete="off" spellcheck="false"
+        placeholder="${current ? 'Sudah terisi — tempel kunci baru untuk mengganti, kosongkan untuk menghapus' : 'Tempel Kunci API YouTube di sini'}">
+      <div class="hint" style="margin:0;">Sesudah menempel, tekan Simpan panel. Di StarVision Next tekan REFRESH sekali, lalu buka NextTube.</div>
+      ${current ? '<div><button class="btn-danger btn-sm" data-act="clearYoutubeApiKey">Hapus kunci</button></div>' : ''}
+    `;
+    const input = card.querySelector('[data-f=youtubeApiKey]');
+    input.addEventListener('change', ()=>{
+      const v = input.value.trim();
+      if (v) state.features.youtubeApiKey = v;
+      else if (!current) delete state.features.youtubeApiKey;
+      renderYoutubeApiKey();
+      toast(v ? 'Kunci API YouTube siap disimpan. Tekan Simpan panel.' : 'Kunci API YouTube tidak diubah.', 'ok');
+    });
+    const clearBtn = card.querySelector('[data-act=clearYoutubeApiKey]');
+    if (clearBtn) clearBtn.addEventListener('click', ()=>{
+      delete state.features.youtubeApiKey;
+      renderYoutubeApiKey();
+      toast('Kunci API YouTube dihapus dari panel. Tekan Simpan panel untuk menerapkannya.', 'ok');
+    });
+    wrap.appendChild(card);
   }
 
   // ---- Urutan menu dropdown (features.json -> menuOrder) ----
